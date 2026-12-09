@@ -17,7 +17,7 @@ VIDEO_FPS = 1
 INPUT_RATE = 16000
 OUTPUT_RATE = 24000
 AUDIO_CHUNK = 1024
-MICROPHONE_ENABLED = False
+MICROPHONE_ENABLED = True
 
 SYSTEM_PROMPT = Path("prompts/system.txt").read_text()
 
@@ -206,7 +206,7 @@ async def main():
 
             tasks = [
                 asyncio.create_task(send_video(session, camera)),
-                asyncio.create_task(send_silence(session)),
+
                 asyncio.create_task(
                     receive_responses(session, audio_queue)
                 ),
