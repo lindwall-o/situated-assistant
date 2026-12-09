@@ -8,11 +8,13 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.166.0",
     "google-genai>=3.8.0",
     "numpy>=2.5.5",
     "opencv-python>=5.1.0.95",
     "python-dotenv>=1.2.4",
     "sounddevice>=0.5.6",
+    "uvicorn[standard]>=0.56.0",
 ]
 
 [project.scripts]
