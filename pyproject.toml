@@ -1,7 +1,7 @@
 [project]
-name = "ai-cooking-assistant"
+name = "situated-assistant"
 version = "0.1.0"
-description = "Add your description here"
+description = "A multimodal AI assistant for situated, real-time guidance in practical activities"
 readme = "README.md"
 authors = [
     { name = "Oskar Lindwall", email = "”lindwall@”gmail.com”" }
@@ -12,13 +12,11 @@ dependencies = [
     "google-genai>=3.8.0",
     "numpy>=2.5.5",
     "opencv-python>=5.1.0.95",
+    "pymupdf>=2.2",
     "python-dotenv>=1.2.4",
     "sounddevice>=0.5.6",
     "uvicorn[standard]>=0.56.0",
 ]
-
-[project.scripts]
-ai-cooking-assistant = "ai_cooking_assistant:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
