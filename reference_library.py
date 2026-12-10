@@ -4,7 +4,7 @@ import re
 import urllib.request
 from urllib.parse import urlsplit
 from pathlib import Path
-import fitz
+import pymupdf as fitz
 
 ROOT = Path(__file__).resolve().parent / 'references'
 LIMIT = 15 * 1024 * 1024

@@ -194,4 +194,7 @@ def network_camera():
     return StreamingResponse(chunks(), media_type=content_type,
                              headers={'Cache-Control': 'no-store'})
 
+from recording_store import save_recording
+app.add_api_route("/api/recordings", save_recording, methods=["POST"])
+
 app.mount('/', StaticFiles(directory=ROOT / 'frontend', html=True), name='frontend')
