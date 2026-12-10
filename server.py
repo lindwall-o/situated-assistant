@@ -7,6 +7,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
+from fastapi.responses import Response
+import reference_library as refs
 from fastapi.staticfiles import StaticFiles
 from google import genai
 from google.genai import types
@@ -19,6 +21,18 @@ app = FastAPI()
 @app.get('/api/prompt')
 async def prompt():
     return {'prompt': (ROOT / 'prompts/system.txt').read_text()}
+
+@app.get('/api/references')
+async def references():
+    return refs.listing()
+
+@app.get('/api/references/{key}/{number}')
+async def reference_page(key: str, number: int):
+    try:
+        data,mime=await asyncio.to_thread(refs.page,key,number)
+        return Response(data,media_type=mime,headers={'X-Content-Type-Options':'nosniff'})
+    except Exception:
+        raise HTTPException(404,'Reference page unavailable')
 
 @app.post('/api/document')
 async def document(request: Request):
@@ -37,7 +51,9 @@ async def document(request: Request):
     filename = request.headers.get('x-document-name', 'Reference document')[:200]
     client = genai.Client(api_key=os.environ['GEMINI_API_KEY'], http_options={'api_version':'v1alpha'})
     try:
-        return await asyncio.wait_for(analyse_document(client, bytes(data), mime, filename), timeout=120)
+        result=await asyncio.wait_for(analyse_document(client, bytes(data), mime, filename), timeout=120)
+        result['reference']=await asyncio.to_thread(refs.save,bytes(data),mime,filename)
+        return result
     except Exception as exc:
         raise HTTPException(502, str(exc).replace(os.getenv('GEMINI_API_KEY','__missing__'), '[redacted]'))
     finally:
@@ -70,6 +86,19 @@ async def live(ws: WebSocket):
             task_lock = asyncio.Lock()
             async def handle_call(call):
                 async with task_lock:
+                    if call.name == 'inspect_reference_page':
+                        try:
+                            args=call.args or {}
+                            key=str(args['reference_id']); number=int(args['page'])
+                            data,mime=await asyncio.to_thread(refs.page,key,number)
+                            result=await asyncio.wait_for(analyse_document(client,data,mime,f'Page {number}'),timeout=90)
+                            result.update(reference=refs.get(key),page=number)
+                            await event('reference_page',reference=result['reference'],page=number)
+                        except Exception:
+                            result={'status':'error','instructions':'Reference page unavailable'}
+                        async with send_lock:
+                            await session.send_tool_response(function_responses=[types.FunctionResponse(id=call.id,name=call.name,response=result)])
+                        return
                     goal = str((call.args or {}).get('goal',''))[:2000]
                     await event('task_loading', text=goal)
                     try:
@@ -130,5 +159,39 @@ async def live(ws: WebSocket):
         if client: await client.aio.aclose()
         try: await ws.close()
         except Exception: pass
+
+# Only the operator-configured camera URL is accepted; no arbitrary URL proxy.
+from urllib.request import build_opener, HTTPRedirectHandler
+from urllib.parse import urlsplit
+from fastapi.responses import StreamingResponse
+
+class NoCameraRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+@app.get('/api/camera')
+def network_camera():
+    url = os.getenv('MJPEG_CAMERA_URL', '')
+    if urlsplit(url).scheme not in ('http', 'https') or not urlsplit(url).hostname:
+        raise HTTPException(503, 'Set MJPEG_CAMERA_URL in .env')
+    try:
+        upstream = build_opener(NoCameraRedirect()).open(url, timeout=5)
+        content_type = upstream.headers.get('Content-Type', '')
+        if not content_type.lower().startswith('multipart/x-mixed-replace'):
+            upstream.close()
+            raise ValueError('Expected multipart MJPEG stream')
+    except Exception:
+        raise HTTPException(502, 'Cannot open configured MJPEG camera')
+    def chunks():
+        try:
+            while True:
+                data = upstream.read1(16384)
+                if not data:
+                    break
+                yield data
+        finally:
+            upstream.close()
+    return StreamingResponse(chunks(), media_type=content_type,
+                             headers={'Cache-Control': 'no-store'})
 
 app.mount('/', StaticFiles(directory=ROOT / 'frontend', html=True), name='frontend')
