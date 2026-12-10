@@ -1,1 +1,407 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Research Sessions</title><link rel="stylesheet" href="style.css"><style>video{width:100%;max-height:65vh}pre{white-space:pre-wrap;overflow-wrap:anywhere}#events{max-height:50vh;overflow:auto}#events button{display:block;text-align:left;width:100%;margin:3px 0}#frame{max-width:100%}a{margin-right:12px}</style><main><h1>Research Sessions</h1><a href="/">Live assistant</a><label>Session <select id="sessions"></select></label><p id="status"></p><div class="layout"><section><video id="player" controls playsinline></video><label>Media track <select id="media"></select></label><h2>Submitted frame</h2><img id="frame" alt="No frame selected"><p id="frameTime"></p></section><section><h2>Transcript and events</h2><label><input type="checkbox" id="all"> Show all events</label><div id="events"></div><h2>Session metadata</h2><pre id="meta"></pre><h2>Files</h2><div id="files"></div></section></div></main><script src="sessions.js"></script></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Situated Assistant — Research Sessions</title>
+<style>
+  :root {
+    --bg: #15171a; --panel: #1b1e22; --line: #2a2e34; --text: #e6e6e3; --muted: #8b9096;
+    --faint: #5f646a; --said: #9cc2ff; --heard: #ffcf70; --timer: #ff9f6b; --memory: #7ad3a0;
+    --hob: #ff6b5b; --looked: #b9a4ff; --claude: #a9adb3;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); overflow: hidden;
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+  code, pre, .mono { font-family: ui-monospace, Menlo, monospace; }
+
+  /* header */
+  header { padding: 12px 20px 8px; display: flex; flex-wrap: wrap; gap: 6px 18px;
+           align-items: baseline; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  select { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+           border-radius: 6px; padding: 3px 6px; font: inherit; }
+  .stats { color: var(--muted); font-size: 13px; }
+  .stats b { color: var(--text); font-weight: 500; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: 12px;
+          color: var(--muted); cursor: pointer; user-select: none; background: none; font-family: inherit; }
+  .chip.on { color: var(--text); border-color: #4a5058; background: #24282d; }
+  .chip i { font-style: normal; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+            margin-right: 5px; }
+
+  /* overview strip */
+  #overview { position: relative; padding: 6px 20px 4px 104px; border-bottom: 1px solid var(--line);
+              background: var(--panel); cursor: crosshair; user-select: none; }
+  .lane { position: relative; height: 14px; margin: 3px 0; }
+  .lane .name { position: absolute; left: -88px; width: 80px; text-align: right; font-size: 11px;
+                color: var(--muted); top: -1px; }
+  .lane.timers { height: auto; }
+  .tick { position: absolute; top: 2px; width: 3px; height: 10px; border-radius: 1px; margin-left: -1px; }
+  .bar { position: absolute; height: 12px; border-radius: 3px; background: var(--timer); opacity: .85;
+         font-size: 9.5px; line-height: 12px; color: #1a1208; padding: 0 4px; white-space: nowrap;
+         overflow: hidden; text-overflow: ellipsis; }
+  .bar.backdated { background: repeating-linear-gradient(135deg, #ff9f6b55 0 3px, transparent 3px 6px);
+                   border: 1px solid #ff9f6b88; padding: 0; }
+  .bar.overdue { background: #ff9f6b33; border: 1px dashed #ff9f6b99; padding: 0; }
+  .bar.cancelled { background: #8b9096; }
+  .bar.replaced { background: #c58a63; }
+  .axis { position: relative; height: 14px; font-size: 10px; color: var(--faint); }
+  .axis span { position: absolute; transform: translateX(-50%); }
+  #cursor { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: .7;
+            pointer-events: none; }
+  #cursor span { position: absolute; top: -1px; left: 4px; font: 600 10px ui-monospace, Menlo, monospace;
+                 background: #fff; color: #111; padding: 0 3px; border-radius: 2px; }
+
+  /* main */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 420px; min-height: 0; }
+  #timeline { overflow-y: auto; padding: 10px 24px 40vh; scroll-behavior: auto; }
+  aside { overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel);
+          padding: 12px 16px 30px; }
+
+  .group { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0 14px;
+           background: #181a1e; }
+  .group.current { border-color: #4b525b; }
+  .ghead { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 8px 12px;
+           border-bottom: 1px solid var(--line); background: #1d2024; border-radius: 10px 10px 0 0; }
+  .ghead .gt { font: 600 13px ui-monospace, Menlo, monospace; }
+  .ghead .trig { font-size: 13px; color: var(--muted); }
+  .ghead .trig.hob { color: var(--hob); } .ghead .trig.heard { color: var(--heard); }
+  .ghead .trig.timers { color: var(--timer); } .ghead .trig.said { color: var(--timer); }
+  .ghead .trig.claude { color: var(--text); }
+  .group.start .ghead { color: var(--muted); }
+  .gbody { padding: 2px 12px 6px; }
+
+  .row { display: grid; grid-template-columns: 48px 22px minmax(0, 1fr); gap: 6px; padding: 7px 0;
+         border-top: 1px solid #22262b; }
+  .row:first-child { border-top: none; }
+  .row .when { font: 11.5px ui-monospace, Menlo, monospace; color: var(--faint); padding-top: 2px; }
+  .row .icon { text-align: center; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .why { color: #9aa0a6; font-style: italic; font-size: 12.5px; }
+  .row.said .text { color: var(--said); font-size: 15px; }
+  .row.said.announce .text { color: var(--timer); font-size: 13px; }
+  .row.heard .text { color: var(--heard); font-size: 15px; font-weight: 500; }
+  .row.timers .text { color: var(--timer); }
+  .row.memory .text { color: var(--memory); }
+  .row.hob .text { color: var(--hob); }
+  .row.looked .text { color: var(--looked); font-size: 13px; }
+  .row.claude .text { color: var(--claude); font-size: 13.5px; }
+  .row.claude.user .text { color: var(--text); }
+  .row.thinking .text { color: #8f8a7f; font-style: italic; font-size: 13px; }
+  .row.tools .text { font: 11.5px ui-monospace, Menlo, monospace; color: #7f858c; }
+  .row.routine { padding: 2px 0; font-size: 12px; color: var(--faint); }
+  .tag { font-size: 10.5px; color: var(--faint); border: 1px solid var(--line); border-radius: 4px;
+         padding: 0 4px; margin-left: 6px; font-style: normal; }
+  .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .pics img { max-height: 220px; max-width: 100%; border-radius: 5px; cursor: zoom-in;
+              border: 1px solid var(--line); display: block; }
+  .pics figure { margin: 0; } .pics figcaption { font-size: 10.5px; color: var(--faint); }
+  .diff { font: 12px/1.45 ui-monospace, Menlo, monospace; margin-top: 4px; }
+  .diff div { white-space: pre-wrap; padding: 0 6px; border-radius: 3px; }
+  .diff .add { color: #8fe0ad; background: #1f3a2a66; }
+  .diff .del { color: #e08f8f; background: #3a1f1f66; text-decoration: line-through; opacity: .8; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+
+  body.hide-said .said, body.hide-heard .heard, body.hide-looked .looked,
+  body.hide-timers .timers, body.hide-memory .memory, body.hide-hob .hob,
+  body.hide-claude .row.claude, body.hide-thinking .thinking, body.hide-tools .tools,
+  body.hide-routine .routine { display: none; }
+  .group.empty { display: none; }
+
+  /* side panel */
+  aside h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+             margin: 16px 0 6px; font-weight: 600; }
+  aside h2:first-child { margin-top: 0; }
+  #clock { font: 600 26px ui-monospace, Menlo, monospace; }
+  #clock span { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+  #roomwrap { position: relative; background: #0e0f11; border-radius: 6px; min-height: 120px;
+              overflow: hidden; }
+  #room { width: 100%; display: block; cursor: zoom-in; transition: opacity .12s; }
+  #room.loading { opacity: .55; }
+  #roomnote { color: var(--faint); font-size: 12px; padding: 40px 10px; text-align: center; }
+  .tmr { margin: 6px 0 10px; }
+  .tmr .top { display: flex; justify-content: space-between; font-size: 13px; }
+  .tmr .top b { font-weight: 600; color: var(--timer); }
+  .tmr.done .top b { color: var(--muted); }
+  .tmr .left { font-family: ui-monospace, Menlo, monospace; }
+  .tmr .track { height: 6px; border-radius: 3px; background: #2b2f35; margin-top: 3px; overflow: hidden; }
+  .tmr .fill { height: 100%; background: var(--timer); }
+  .tmr .rem { font-size: 11.5px; color: var(--muted); font-style: italic; }
+  .none { color: var(--faint); font-size: 12.5px; }
+  #memory { font-size: 13px; }
+  #memory h4 { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: uppercase;
+               letter-spacing: .05em; }
+  #memory p { margin: 1px 0; white-space: pre-wrap; }
+  #memory p.done { color: #7d8288; } #memory p.now { color: var(--memory); font-weight: 500; }
+  #memory p.changed { background: #1f3a2a88; border-radius: 3px; }
+  #memmeta { font-size: 11.5px; color: var(--faint); }
+  #lastsaid { color: var(--said); font-size: 13.5px; }
+
+  /* lightbox */
+  #lightbox { position: fixed; inset: 0; background: #000d; display: none; align-items: center;
+              justify-content: center; z-index: 10; flex-direction: column; gap: 8px; cursor: zoom-out; }
+  #lightbox.open { display: flex; }
+  #lightbox img { max-width: 94vw; max-height: 88vh; border-radius: 6px; }
+  #lightbox div { color: #ccc; font-size: 13px; }
+  .empty-state { color: var(--muted); padding: 40px; }
+  kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 3px;
+        padding: 0 4px; color: var(--muted); }
+
+#player {width:100%; max-height:40vh; background:#000} a {color:var(--said)} #search {background:var(--panel);color:var(--text);border:1px solid var(--line);padding:4px} pre {white-space:pre-wrap;overflow-wrap:anywhere} .row.selected {background:#303943} .row {cursor:pointer} .group.empty {display:none} #timers a {display:block;overflow-wrap:anywhere} .hide-said .lane[data-cat=said],.hide-heard .lane[data-cat=heard],.hide-memory .lane[data-cat=memory],.hide-hob .lane[data-cat=hob],.hide-tools .lane[data-cat=tools],.hide-routine .lane[data-cat=routine] {display:none} .row.search-hidden {display:none!important} @media(max-width:850px){main{grid-template-columns:minmax(0,1fr) 40%}} 
+</style>
+</head>
+<body>
+<header>
+  <h1>Situated Assistant</h1>
+  <select id="picker" title="session"></select>
+  <span class="stats" id="stats"></span>
+  <span class="stats" style="margin-left:auto"><kbd>j</kbd>/<kbd>k</kbd> next/previous event</span>
+  <a href="/">Live assistant</a><input id="search" placeholder="Find transcript or event"><div class="chips" id="chips"></div>
+</header>
+<div id="overview"><div id="cursor"><span>0:00</span></div></div>
+<main>
+  <section id="timeline"><div class="empty-state">Loading…</div></section>
+  <aside>
+    <h2>At</h2>
+    <div id="clock">0:00</div>
+    <h2>Recorded interaction</h2><select id="media"></select><video id="player" controls playsinline preload="metadata"></video><h2>Submitted frame</h2>
+    <div id="roomwrap"><img id="room" alt=""><div id="roomnote" hidden></div></div>
+    <h2>Session files</h2>
+    <div id="timers"></div>
+    <h2>Latest Gemini transcript</h2>
+    <div id="lastsaid" class="none"></div>
+    <h2>Task context</h2>
+    <div id="memmeta"></div>
+    <div id="memory"></div>
+  <details><summary>Session metadata</summary><pre id="metadata"></pre></details><details><summary>API usage</summary><div id="usagePanel"></div></details></aside>
+</main>
+<div id="lightbox"><img alt=""><div></div></div>
+
+<script src="usage.js"></script>
+<script>
+const CATS = [
+["said","Gemini transcript","var(--said)",true],["heard","Participant transcript","var(--heard)",true],["looked","Submitted frames","var(--looked)",false],["timers","Scheduled playback","var(--timer)",false],["memory","Task context","var(--memory)",true],["hob","Interruptions","var(--hob)",true],["tools","Retrieval / reference","#a9adb3",true],["routine","Other events","var(--faint)",false]];
+const ICONS = {
+  get_frame: "👁", get_frames: "🎞", say: "🔊", heard: "🗣", timer: "⏰", set_timer: "⏲",
+  cancel_timer: "✕", stove: "🔥", set_stove: "▭", note: "📝", state: "🧠", wake: "⚡",
+  "check-in": "·", event: "■", claude: "💬", thinking: "💭", tool: "🔧", user: "⌨",
+  get_state: "🧠", get_notes: "📝", session_status: "ℹ",
+};
+const OVERVIEW_LANES = CATS.map(([k,label,color])=>[k,label,e=>e.cat===k,color]);
+let S = null;            // the session model
+let rows = [];           // [{el, t, entry}] in timeline order
+let groupsEls = [];
+let curT = 0, curGroup = -1;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const fmt = t => { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + ":" + String(s).padStart(2, "0"); };
+const sessionName = () => new URLSearchParams(location.search).get("s");
+const fileUrl = p => `/api/research/${encodeURIComponent(S.name)}/file/${p.split("/").map(encodeURIComponent).join("/")}`;
+
+// -- loading -----------------------------------------------------------------------------------
+
+async function get(path){const r=await fetch(path,{cache:"no-store"});if(!r.ok)throw Error(`${r.status} ${path}`);return r;}
+async function init(){
+ const list=await get('/api/research/sessions').then(r=>r.json());
+ const want=list.find(x=>x.key===sessionName())?.key||list[0]?.key;
+ if(!want){$('#timeline').textContent='No recordings found';return;}
+ $('#picker').innerHTML=list.map(x=>`<option value="${esc(x.key)}" ${x.key===want?'selected':''}>${esc(x.key)}</option>`).join('');
+ $('#picker').onchange=e=>location.search='?s='+encodeURIComponent(e.target.value);
+ const base='/api/research/'+encodeURIComponent(want), files=await get(base+'/files').then(r=>r.json());
+ const meta=await get(base+'/file/session.json').then(r=>r.json());
+ const raw=files.includes('events.jsonl')?await get(base+'/file/events.jsonl').then(r=>r.text()):'';
+ const events=raw.split('\n').flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}}).filter(e=>Number.isFinite(e.ms)).sort((a,b)=>a.ms-b.ms);
+ S=adapt(want,meta,files,events); buildChips();renderStats();renderOverview();renderTimeline();
+ $('#metadata').textContent=JSON.stringify(meta,null,2);$('#timers').innerHTML=files.map(f=>`<a href="${fileUrl(f)}" download>${esc(f)}</a>`).join('');
+ const tracks=files.filter(f=>/^(interaction|camera|participant|gemini)\.(webm|mp4)$/.test(f));$('#media').replaceChildren(...tracks.map(f=>new Option(f,f)));$('#media').value=tracks.find(f=>f.startsWith('interaction'))||tracks[0]||'';
+ const player=$('#player');function select(){const t=curT;player.src=fileUrl($('#media').value);player.onloadedmetadata=()=>{if(Number.isFinite(player.duration)&&player.duration>S.duration){S.duration=player.duration;renderOverview();}seekMedia(t);};} if(tracks.length)select();$('#media').onchange=select;
+ player.ontimeupdate=()=>{if(!player.seeking&&!player.paused)navigate(player.currentTime,false);};player.onseeked=()=>{if(Math.abs(player.currentTime-curT)>.2)navigate(player.currentTime,false);};
+ $('#search').oninput=()=>{const q=$('#search').value.toLowerCase();for(const r of rows)r.el.classList.toggle('search-hidden',!r.el.textContent.toLowerCase().includes(q));markEmptyGroups();};
+ resetUsage();for(const e of events){if(e.type==='usage_baseline')for(const item of e.items||[])addUsage(item);if(e.message?.type==='usage')addUsage(e.message.usage);}
+ jumpTo(Number(new URLSearchParams(location.hash.slice(1)).get('t'))||0);
+}
+function adapt(name,meta,files,events){const entries=[],states=[],frames=[];let pending=null;const flush=()=>{if(pending){entries.push(pending);pending=null;}};const state=(t,text)=>states.push({t,text,at:fmt(t),version:states.length+1});if(meta.task)state(0,String(meta.task));
+ for(const e of events){const t=e.ms/1000,m=e.message||{},k=m.type||e.type;let cat='routine',kind='event',text=m.text||k;
+ if(k==='user'||k==='gemini'){cat=k==='user'?'heard':'said';kind=k==='user'?'heard':'say';if(pending&&pending.kind===kind&&t-pending.end<4){pending.text+=(/^\s|^[.,!?]/.test(m.text||'')||/\s$/.test(pending.text)?'':' ')+(m.text||'');pending.end=t;continue;}flush();pending={t,end:t,cat,kind,text:m.text||'',at:fmt(t)};continue;}
+ if(k==='turn_complete'||k==='interrupted')flush();
+ if(k==='frame_sent'){cat='looked';kind='get_frame';text='Frame submitted';if(files.includes('frames/'+e.file))frames.push({t,file:'frames/'+e.file});}
+ else if(k==='playback_scheduled'){cat='timers';text='Scheduled audio '+Number(e.duration||0).toFixed(2)+' s';}
+ else if(k==='interrupted'||k==='playback_cleared'){cat='hob';text='Interruption / playback cleared';}
+ else if(k==='task_context'||k==='manual_task'){cat='memory';text=k==='manual_task'?e.text||'':(m.task?.goal||'')+'\n'+(m.task?.instructions||'');state(t,text);}
+ else if(['task_loading','reference_page'].includes(k)){cat='tools';text=m.text||('Reference page '+m.page);}
+ else if(k==='usage'||k==='usage_baseline')continue;
+ entries.push({t,cat,kind,text,at:fmt(t)});
+ }flush();entries.sort((a,b)=>a.t-b.t);entries.forEach((e,i)=>e.group=i);return {name,meta,files,entries,states,frames,duration:Math.max(.001,...events.map(e=>e.ms/1000)),timers:[]};}
+
+function buildChips() {
+  const saved = JSON.parse(localStorage.getItem("situated-viewer-hidden-v1") || "null");
+  const hidden = new Set(saved || CATS.filter(c => !c[3]).map(c => c[0]));
+  $("#chips").innerHTML = CATS.map(([k, label, color]) =>
+    `<button class="chip ${hidden.has(k) ? "" : "on"}" data-k="${k}"><i style="background:${color}"></i>${label}</button>`).join("");
+  hidden.forEach(k => document.body.classList.add("hide-" + k));
+  $("#chips").onclick = e => {
+    const chip = e.target.closest(".chip"); if (!chip) return;
+    const k = chip.dataset.k, on = chip.classList.toggle("on");
+    document.body.classList.toggle("hide-" + k, !on);
+    if (on) hidden.delete(k); else hidden.add(k);
+    localStorage.setItem("situated-viewer-hidden-v1", JSON.stringify([...hidden]));
+    markEmptyGroups(); navigate(curT,false);
+  };
+}
+
+function renderStats(){const m=S.meta;$('#stats').textContent=`${m.model||'Gemini'} · ${m.source||'camera'} · ${fmt(S.duration)} · ${m.status||'legacy recording'} · approximate event timestamps`;}
+
+// -- overview strip ----------------------------------------------------------------------------
+
+const pct = t => `${(100 * t / Math.max(S.duration, .001)).toFixed(3)}%`;
+
+function renderOverview(){const ov=$('#overview');ov.querySelectorAll('.lane,.axis').forEach(e=>e.remove());let html='';for(const [k,name,test,color] of OVERVIEW_LANES){const ticks=S.entries.filter(test).map(e=>`<div class="tick" data-t="${e.t}" title="${esc(e.at+' '+e.text.slice(0,140))}" style="left:${pct(e.t)};background:${color}"></div>`).join('');html+=`<div class="lane" data-cat="${k}"><span class="name">${name}</span>${ticks}</div>`;}const step=[1,2,5,10,15,30,60,120,300,600,900,1800].find(x=>S.duration/x<=12)||3600;let axis='';for(let t=0;t<=S.duration;t+=step)axis+=`<span style="left:${pct(t)}">${fmt(t)}</span>`;$('#cursor').insertAdjacentHTML('beforebegin',html+`<div class="axis">${axis}</div>`);const tAt=ev=>{const a=ov.querySelector('.axis').getBoundingClientRect();return Math.max(0,Math.min(1,(ev.clientX-a.left)/a.width))*S.duration;};ov.onpointerdown=ev=>{ov.setPointerCapture(ev.pointerId);jumpTo(ev.target.dataset.t!==undefined?Number(ev.target.dataset.t):tAt(ev));};ov.onpointermove=ev=>{if(ov.hasPointerCapture(ev.pointerId))jumpTo(tAt(ev));};ov.onpointerup=ev=>{if(ov.hasPointerCapture(ev.pointerId))ov.releasePointerCapture(ev.pointerId);};placeCursor(curT);}
+
+function placeCursor(t) {
+  const axis = $("#overview .axis");
+  if (!axis) return;
+  const ov = $("#overview").getBoundingClientRect(), a = axis.getBoundingClientRect();
+  $("#cursor").style.left = `${a.left - ov.left + a.width * t / Math.max(S.duration, .001)}px`;
+  $("#cursor span").textContent = fmt(t);
+}
+
+// -- timeline ----------------------------------------------------------------------------------
+
+function triggerLabel(e) {
+  switch (e.kind) {
+    case "stove": return ["🔥 The hob changed", "hob"];
+    case "timer": return [`⏰ ${e.label ? `“${e.label}” timer rang` : e.text}`, "timers"];
+    case "heard": return [`🗣 The cook: “${e.text}”`, "heard"];
+    case "check-in": return ["· Check-in", ""];
+    case "wake": return [`⚡ ${e.text.replace(/^woke: /, "Woke: ")}`, ""];
+    case "user": return [`⌨ You: ${e.text.slice(0, 120)}`, "claude"];
+    case "event": return [`■ ${e.text}`, ""];
+    case "say": return [`🔊 ${e.text}`, "said"];
+    default: return [e.text, ""];
+  }
+}
+
+function rowHtml(e) {
+  const cls = [e.cat, e.kind, e.kind === "say" && e.source === "timer" ? "announce" : ""].join(" ");
+  let body = "";
+  let text = e.text || "";
+  if (e.kind === "thinking" || (e.cat === "claude" && text.length > 600)) {
+    body += `<details ${e.kind === "thinking" ? "" : "open"}><summary>${esc(text.slice(0, 140))}${text.length > 140 ? "…" : ""}</summary><div class="text">${esc(text)}</div></details>`;
+  } else {
+    let tag = "";
+    if (e.kind === "heard" && e.mode) tag = `<span class="tag">${esc(e.mode === "followup" ? "answered a question" : e.mode)}</span>`;
+    if (e.kind === "say" && e.source === "timer") tag = `<span class="tag">server</span>`;
+    if (e.kind === "say" && /\?\s*$/.test(text)) tag = `<span class="tag">asked</span>`;
+    if (e.kind === "state") text = `Task context v${e.version}`;
+    body += `<div class="text">${esc(text)}${tag}</div>`;
+  }
+  if (e.reason) body += `<div class="why">why: ${esc(e.reason)}</div>`;
+  if (e.reminder) body += `<div class="why">reminder: ${esc(e.reminder)}</div>`;
+  if (e.diff && e.diff.length)
+    body += `<div class="diff">${e.diff.map(([op, line]) => `<div class="${op === "+" ? "add" : "del"}">${op} ${esc(line)}</div>`).join("")}</div>`;
+  if (e.image)
+    body += `<div class="pics"><figure><img loading="lazy" src="${fileUrl(e.image)}" data-cap="${esc(e.at + " · " + e.text)}">` +
+      `<figcaption>${e.kind === "stove" ? "the hob, as the server saw it" : e.kind === "set_stove" ? "stove area preview" : "submitted frame"}</figcaption></figure></div>`;
+  return `<div class="row ${cls}" data-t="${e.t}"><div class="when">${esc(e.at)}</div>` +
+    `<div class="icon">${ICONS[e.kind] || "•"}</div><div>${body}</div></div>`;
+}
+
+function renderTimeline() {
+  const groups = [];
+  for (const e of S.entries) (groups[e.group] ||= []).push(e);
+  const html = groups.filter(Boolean).map((g, i) => {
+    const triggers = g.filter(e => e.trigger), actions = g.filter(e => !e.trigger);
+    const head = triggers.length
+      ? triggers.filter((e, j) => !(e.kind === "wake" && triggers.length > 1) && !(e.kind === "say" && triggers.some(x => x.kind === "timer")))
+          .map(e => { const [label, c] = triggerLabel(e); return `<span class="trig ${c}">${esc(label)}</span>`; }).join("")
+      : `<span class="trig"></span>`;
+    // a trigger with a picture (the hob) shows it in the body
+    const trigRows = triggers.filter(e => e.image).map(rowHtml).join("");
+    return `<div class="group ${triggers.length ? "" : "start"}" data-t="${g[0].t}">` +
+      `<div class="ghead"><span class="gt">${esc(g[0].at)}</span>${head}</div>` +
+      `<div class="gbody">${trigRows}${actions.map(rowHtml).join("")}</div></div>`;
+  }).join("");
+  const tl = $("#timeline");
+  tl.innerHTML = html || `<div class="empty-state">This session has no journal entries yet.</div>`;
+  groupsEls = [...tl.querySelectorAll(".group")];
+  rows = [...tl.querySelectorAll(".row")].map(el => ({el, t: parseFloat(el.dataset.t)}));
+  markEmptyGroups();
+  tl.onscroll = null;
+  tl.onclick = ev => { if (ev.target.matches(".pics img")) openLightbox(ev.target.src, ev.target.dataset.cap); else {const r=ev.target.closest(".row");if(r)jumpTo(Number(r.dataset.t));} };
+}
+
+function markEmptyGroups() {
+  for (const g of groupsEls) {
+    const visible = [...g.querySelectorAll(".row")].some(r => getComputedStyle(r).display !== "none");
+    g.classList.toggle("empty", !visible);
+  }
+}
+
+// the time at the top of the timeline: the first visible row below the top edge
+function seekMedia(t){const p=$('#player');if(p.readyState){try{p.currentTime=Number.isFinite(p.duration)?Math.min(t,p.duration):t;}catch(e){$('#roomnote').hidden=false;$('#roomnote').textContent='Media seek failed: '+e.message;}}}
+function navigate(t,seek){if(!S)return;curT=Math.max(0,Math.min(S.duration,t));const visible=rows.filter(r=>r.el.offsetParent!==null);const target=visible.find(r=>r.t>=curT-.05)||visible.at(-1);for(const r of rows)r.el.classList.toggle('selected',r===target);if(target){const tl=$('#timeline');tl.scrollTop+=target.el.getBoundingClientRect().top-tl.getBoundingClientRect().top-44;curGroup=groupsEls.indexOf(target.el.closest('.group'));}showMoment(curT);if(seek)seekMedia(curT);}
+function jumpTo(t){navigate(t,true);}
+
+// -- the side panel: the moment at time t -------------------------------------------------------
+
+let roomTimer = null;
+function showMoment(t) {
+  $("#clock").dataset.set = "1";
+  const wall = S.entries.find(e => e.t >= t && e.clock);
+  $("#clock").innerHTML = `${fmt(t)}${wall ? `<span>${esc(wall.clock)}</span>` : ""}`;
+  placeCursor(t);
+  history.replaceState(null, "", `${location.search}#t=${t}`);
+
+  const f=S.frames.filter(f=>f.t<=t).at(-1);const img=$('#room');img.hidden=!f;$('#roomnote').hidden=!!f;if(f){const u=fileUrl(f.file);if(img.getAttribute('src')!==u)img.src=u;img.dataset.cap='Submitted at '+fmt(f.t);}else $('#roomnote').textContent='No submitted frame at this time';
+
+  // the last line spoken by Claude
+  const said = S.entries.filter(e => e.kind === "say" && e.source !== "timer" && e.t <= t + 0.05).pop();
+  $("#lastsaid").className = said ? "" : "none";
+  $("#lastsaid").innerHTML = said ? `“${esc(said.text)}” <span class="none">at ${esc(said.at)}</span>` : "nothing yet";
+
+  // working memory as it was
+  let idx = -1;
+  S.states.forEach((s, i) => { if (s.t <= t + 0.05) idx = i; });
+  const st = S.states[idx];
+  if (!st) { $("#memmeta").textContent = ""; $("#memory").innerHTML = `<div class="none">not written yet</div>`; return; }
+  const prev = new Set(idx > 0 ? S.states[idx - 1].text.split("\n") : []);
+  $("#memmeta").textContent = `v${st.version} · written at ${st.at}${st.reason ? " · " + st.reason : ""}`;
+  $("#memory").innerHTML = st.text.split("\n").map(line => {
+    if (!line.trim()) return "";
+    if (line.startsWith("#")) return `<h4>${esc(line.replace(/^#+\s*/, ""))}</h4>`;
+    const c = [/^\s*(✓|- \[x\])/.test(line) ? "done" : /^\s*→/.test(line) ? "now" : "", idx > 0 && !prev.has(line) ? "changed" : ""].join(" ");
+    return `<p class="${c}">${esc(line)}</p>`;
+  }).join("");
+}
+
+// -- lightbox and keys ----------------------------------------------------------------------
+
+function openLightbox(src, cap) {
+  $("#lightbox img").src = src;
+  $("#lightbox div").textContent = cap || "";
+  $("#lightbox").classList.add("open");
+}
+$("#lightbox").onclick = () => $("#lightbox").classList.remove("open");
+$("#room").onclick = e => openLightbox(e.target.src.replace(/w=\d+/, "w=1600"), e.target.dataset.cap);
+
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input, select, textarea")) return;
+  if (e.key === "Escape") return $("#lightbox").classList.remove("open");
+  if (e.key !== "j" && e.key !== "k") return;
+  const vis = groupsEls.filter(g => !g.classList.contains("empty"));
+  const i = vis.indexOf(groupsEls[curGroup]);
+  const next = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "j" ? 1 : -1)))];
+  if (next) {
+    const tl = $("#timeline");
+    jumpTo(Number(next.dataset.t));
+  }
+});
+window.addEventListener("resize", () => placeCursor(curT));
+
+init().catch(e=>{$("#timeline").textContent=e.message;});
+</script>
+</body>
+</html>

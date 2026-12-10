@@ -1,0 +1,1 @@
+Port of hci-gu/ai-cooking-assistant assistant/src/cooking_assistant/session/viewer.html from the supplied archive. Original CSS, layout, journal rendering, filters, cursor and lightbox adapted to Situated Assistant. No licence file found in supplied archive; confirm permission before redistribution. No live backend changes.
