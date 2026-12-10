@@ -195,6 +195,8 @@ def network_camera():
                              headers={'Cache-Control': 'no-store'})
 
 from recording_store import save_recording
+from recording_store import router as research_router
+app.include_router(research_router)
 app.add_api_route("/api/recordings", save_recording, methods=["POST"])
 
 app.mount('/', StaticFiles(directory=ROOT / 'frontend', html=True), name='frontend')
